@@ -11,16 +11,14 @@ use Magento\Store\Model\StoreManagerInterface;
 use Throwable;
 
 /**
- * Checkout.com Magento 2 Magento2 Payment.
+ * The Flow methods (FlowMethod = checkoutcom_flow, plus its wallet subclasses
+ * ApplePayFlowMethod / GooglePayFlowMethod / PaypalFlowMethod) have Hyvä renderers and must be
+ * offered — but only while the Flow SDK is the active integration. In Frames mode the Flow SDK
+ * is not used, so this plugin removes them from the payment list.
  *
- * PHP version 8
- *
- * @category  Checkout.com
- * @package   Magento2
- * @author    Checkout.com Development Team <integration@checkout.com>
- * @copyright 2010-present Checkout.com all rights reserved
- * @license   https://opensource.org/licenses/mit-license.html MIT License
- * @link      https://www.checkout.com
+ * Wired (see etc/frontend/di.xml) onto FlowMethod only: the three wallet subclasses extend it
+ * and are intercepted through Magento plugin inheritance. Standalone/legacy methods (which have
+ * no Hyvä renderer at all) are handled separately by HideNativeMethodInHyvaCheckoutPlugin.
  */
 class FlowMethodPlugin
 {

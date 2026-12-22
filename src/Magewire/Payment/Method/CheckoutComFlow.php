@@ -6,12 +6,14 @@ namespace CheckoutCom\Magento2HyvaCheckout\Magewire\Payment\Method;
 
 use CheckoutCom\Magento2\Model\Methods\FlowMethod;
 use CheckoutCom\Magento2\Provider\FlowGeneralSettings;
+use CheckoutCom\Magento2HyvaCheckout\Model\Flow\FlowSessionBinder;
 use Magento\Checkout\Model\Session as CheckoutSession;
 use Magento\Customer\Model\Session as CustomerSession;
 use Magento\Framework\Exception\LocalizedException;
 use Magento\Quote\Api\CartRepositoryInterface;
 use Magewirephp\Magewire\Component;
 use Psr\Log\LoggerInterface;
+use Throwable;
 
 /**
  * Checkout.com Magento 2 Magento2 Payment.
@@ -32,6 +34,11 @@ class CheckoutComFlow extends Component
 
     public ?string $paymentScheme = null;
 
+    /**
+     * Flow session bound by the last setFlowSession() call, null when it failed.
+     */
+    public ?string $boundFlowSessionId = null;
+
     protected $loader = [
         'saveCard' => 'Saving card preference',
     ];
@@ -41,7 +48,8 @@ class CheckoutComFlow extends Component
         private readonly CartRepositoryInterface $quoteRepository,
         private readonly CustomerSession $customerSession,
         private readonly FlowGeneralSettings $flowGeneralSettings,
-        private readonly LoggerInterface $logger
+        private readonly LoggerInterface $logger,
+        private readonly FlowSessionBinder $flowSessionBinder
     ) {
     }
 
@@ -97,6 +105,24 @@ class CheckoutComFlow extends Component
         }
 
         return $save;
+    }
+
+    /**
+     * Bind the Flow session of the browser to the quote, for the order placement.
+     */
+    public function setFlowSession(mixed $sessionId): void
+    {
+        $this->boundFlowSessionId = null;
+
+        try {
+            $quote = $this->checkoutSession->getQuote();
+            $this->flowSessionBinder->bind($quote, $sessionId);
+            $this->boundFlowSessionId = $this->flowSessionBinder->getBoundSessionId($quote);
+        } catch (Throwable $exception) {
+            $this->logger->error(
+                '[CheckoutCom Flow] Failed to bind the Flow session to the quote: ' . $exception->getMessage()
+            );
+        }
     }
 
     private function normalizeScheme(string|array|null $scheme): ?string

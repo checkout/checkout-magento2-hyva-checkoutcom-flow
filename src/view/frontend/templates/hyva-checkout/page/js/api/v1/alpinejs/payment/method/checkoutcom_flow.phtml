@@ -27,10 +27,19 @@ use Magento\Framework\View\Element\Template;
         // Sub-method types whose SDK component is a Wallet, i.e. the ones that open a native
         // payment sheet from their own pay button. Mirrors the WALLET_MAP keys of the Luma core.
         // Only these support the handleClick pre-sheet gate: an APM is not a Wallet component and
-        // its handleClick path sits behind the Checkout.com UseHandleClickOnFlowPayButton flag.
+        // its handleClick path sits behind the Checkout.com UseHandleClickOnFlowPayButton flag,
+        // so APMs check the terms at the start of handleSubmit instead, before the order is placed.
         const WALLET_TYPES = ['applepay', 'googlepay', 'paypal'];
 
         let _allowPlaceOrder = false;
+
+        let _attemptState = 'idle';
+
+        let _attemptSeq = 0;
+
+        <?php /* validate() rounds refused while an attempt runs: their failure event must not end it. Assumes Hyvä
+           Checkout 1.3.10 calls validate() synchronously and dispatches one event per round: recheck on upgrade. */ ?>
+        let _busyRefusals = 0;
 
         const log = window.ckoHyvaCheckout?.createLogger('[checkoutcom_flow]') ?? (() => {});
 
@@ -48,7 +57,7 @@ use Magento\Framework\View\Element\Template;
         /**
          * Syncs the place-order button state to match the current _allowPlaceOrder flag.
          */
-        const syncPlaceOrderButton = () => setPlaceOrderEnabled(_allowPlaceOrder);
+        const syncPlaceOrderButton = () => setPlaceOrderEnabled(_allowPlaceOrder && _attemptState === 'idle');
 
         /**
          * Registers the CSP-safe Alpine components: error banner and save-card checkbox.
@@ -157,8 +166,34 @@ use Magento\Framework\View\Element\Template;
          * @return {object|null}
          */
         const getRegisteredMethod = () => {
-            const api = window.hyvaCheckout && hyvaCheckout.payment;
+            const api = typeof hyvaCheckout !== 'undefined' ? hyvaCheckout.payment : null;
             return api && typeof api.getByCode === 'function' ? api.getByCode(METHOD_ID) : null;
+        };
+
+        /**
+         * Ends the card place-order attempt, whatever the way it ended. Idempotent.
+         */
+        const endAttempt = () => {
+            _attemptState = 'idle';
+            _attemptSeq++;
+            const method = getRegisteredMethod();
+            if (method) {
+                method._boundSessionId = null;
+            }
+            syncPlaceOrderButton();
+            ckoHyvaCheckout.flowSession.resumeReload();
+        };
+
+        /**
+         * Returns the Magewire component of this payment method, or null.
+         *
+         * @return {object|null}
+         */
+        const findFlowWire = () => {
+            const wire = (window.Magewire && typeof Magewire.find === 'function')
+                ? Magewire.find('checkout.payment.method.checkoutcom_flow')
+                : null;
+            return wire && typeof wire.call === 'function' ? wire : null;
         };
 
         <?php // Magewire DOM morphs can recreate the place-order button — re-apply our state while Flow is active. ?>
@@ -172,28 +207,76 @@ use Magento\Framework\View\Element\Template;
             }
         });
 
+        <?php /* Another validation of the step failed or threw: nothing will be placed. executeAfter validations run
+           after the placement and are ignored, the card may already be in flight. */ ?>
+        ['checkout:validation:failure', 'checkout:validation:exception'].forEach((eventName) => {
+            window.addEventListener(eventName, (event) => {
+                const options = event && event.detail && event.detail.options;
+                if (options && options.executeAfter === true) {
+                    return;
+                }
+                if (_busyRefusals > 0) {
+                    _busyRefusals--;
+                    return;
+                }
+                if (_attemptState === 'validating' || _attemptState === 'validated') {
+                    endAttempt();
+                }
+            });
+        });
+
+        window.addEventListener('checkoutcom_flow:error', () => {
+            if (_attemptState === 'placing' || _attemptState === 'submitting') {
+                endAttempt();
+            }
+        });
+
         hyvaCheckout.api.priority(() => {
             /**
              * Receives the order reference from PHP PlaceOrderService after the
              * Magewire placeOrder call (CARD path), then triggers the card component submission.
              */
             hyvaCheckout.evaluation.registerExecutable('make:checkoutcom:flow-payment', function(result) {
+                <?php // The attempt already ended; a newer attempt, if any, is left untouched. ?>
+                if (_attemptState !== 'placing') {
+                    log('card attempt no longer placing, card not submitted', _attemptState);
+                    if (_attemptState === 'idle') {
+                        endAttempt();
+                        dispatchError();
+                    }
+                    return;
+                }
                 const method = hyvaCheckout.payment.getByCode(METHOD_ID);
                 const cardInst = method && method._instances && method._instances.card;
                 if (!method || !cardInst || !cardInst.component) {
+                    endAttempt();
                     dispatchError();
                     return;
                 }
                 const params = result && result.arguments && result.arguments.params;
                 const reference = params && params.reference;
                 if (!reference) {
+                    endAttempt();
                     dispatchError();
                     return;
                 }
+                if (params.sessionId !== method._paymentSessionId) {
+                    log('flow session differs from the one bound to the order, card not submitted', {
+                        bound: params.sessionId || null,
+                        current: method._paymentSessionId || null
+                    });
+                    endAttempt();
+                    dispatchError();
+                    return;
+                }
+                _attemptState = 'submitting';
+                method._boundSessionId = params.sessionId;
+                syncPlaceOrderButton();
                 method._reference = reference;
                 ckoHyvaCheckout.flowSession.setCurrentReference(reference);
                 cardInst.component.submit().catch(function(e) {
                     log('flow submit failed', e);
+                    endAttempt();
                     dispatchError();
                 });
             });
@@ -211,10 +294,10 @@ use Magento\Framework\View\Element\Template;
                     _paymentSessionId: null,
                     /** @type {string|null} Magento order increment ID, set before flow/submit */
                     _reference: null,
+                    /** @type {string|null} Flow session the order of the current card attempt was bound to */
+                    _boundSessionId: null,
                     /** @type {string|null} Currently selected sub-method type (card, ideal, paypal…) */
                     _currentMethod: null,
-                    /** @type {boolean} Whether the delegated radio-change listener is already bound */
-                    _domBound: false,
                     /** @type {function|null} Shared-session reload subscriber, kept for offReload on uninitialize */
                     _onReload: null,
 
@@ -235,6 +318,9 @@ use Magento\Framework\View\Element\Template;
                             });
                             if (!this._onReload) {
                                 this._onReload = (checkout, data) => {
+                                    // An order reference belongs to the session it was created for.
+                                    this._reference = null;
+                                    ckoHyvaCheckout.flowSession.setCurrentReference(null);
                                     void this._initComponents(checkout, data);
                                 };
                                 ckoHyvaCheckout.flowSession.onReload(this._onReload);
@@ -252,10 +338,52 @@ use Magento\Framework\View\Element\Template;
                      * Called by Hyvä before allowing "Place Order".
                      * Only the card path uses the Hyvä place-order button; APMs/wallets submit
                      * through their own SDK button, so _allowPlaceOrder stays false for them.
+                     * Hyvä registers this function without its owner, so `this` is not the method here.
                      * @returns {Promise<boolean>}
                      */
                     validate: async function() {
-                        return _allowPlaceOrder === true;
+                        if (_attemptState !== 'idle') {
+                            _busyRefusals++;
+                            return false;
+                        }
+                        if (_allowPlaceOrder !== true) {
+                            return false;
+                        }
+                        const flowSession = ckoHyvaCheckout.flowSession;
+                        const method = getRegisteredMethod();
+                        const sessionId = method ? method._paymentSessionId : null;
+                        if (!sessionId) {
+                            dispatchError();
+                            return false;
+                        }
+
+                        _attemptState = 'validating';
+                        const attempt = _attemptSeq;
+                        syncPlaceOrderButton();
+                        flowSession.suspendReload();
+                        let bound = false;
+                        try {
+                            const wire = findFlowWire();
+                            if (wire) {
+                                <?php // Magewire 1.13 resolves call() with null, not the PHP return value. ?>
+                                await wire.call('setFlowSession', sessionId);
+                                bound = wire.get('boundFlowSessionId') === sessionId;
+                            }
+                        } catch (e) {
+                            log('failed to bind the flow session', e);
+                            bound = false;
+                        }
+                        <?php // The attempt ended while the session was being bound: it is not resumed. ?>
+                        if (_attemptState !== 'validating' || attempt !== _attemptSeq) {
+                            return false;
+                        }
+                        if (!bound) {
+                            endAttempt();
+                            dispatchError();
+                            return false;
+                        }
+                        _attemptState = 'validated';
+                        return true;
                     },
 
                     /**
@@ -265,7 +393,28 @@ use Magento\Framework\View\Element\Template;
                      * @returns {Promise<void>}
                      */
                     placeOrder: async function() {
-                        await hyvaCheckout.main.getWireComponent().placeOrder(hyvaCheckout.storage.data);
+                        <?php /* The attempt may have ended while Hyvä waited for isIdle(). Throwing makes order.place()
+                           resolve false and re-enables the button; an error event would end a running attempt. */ ?>
+                        if (_attemptState !== 'validated') {
+                            log('placeOrder called without a validated card attempt, order not placed', _attemptState);
+                            throw new Error('No validated card attempt');
+                        }
+                        _attemptState = 'placing';
+                        try {
+                            await hyvaCheckout.main.getWireComponent().placeOrder(hyvaCheckout.storage.data);
+                        } catch (e) {
+                            endAttempt();
+                            throw e;
+                        }
+                        <?php /* placeOrder() resolves before Hyvä evaluates the response: wait for idle plus one task
+                           so the executable can take over; if it did not (order refused), end the attempt. */ ?>
+                        if (typeof hyvaCheckout.isIdle === 'function') {
+                            await hyvaCheckout.isIdle();
+                        }
+                        await new Promise((resolve) => setTimeout(resolve, 0));
+                        if (_attemptState === 'placing') {
+                            endAttempt();
+                        }
                     },
 
                     /**
@@ -275,6 +424,7 @@ use Magento\Framework\View\Element\Template;
                      * @returns {Promise<void>}
                      */
                     uninitialize: async function() {
+                        endAttempt();
                         if (this._onReload) {
                             ckoHyvaCheckout.flowSession.offReload(this._onReload);
                             this._onReload = null;
@@ -343,11 +493,8 @@ use Magento\Framework\View\Element\Template;
                      * the .cko-flow-methods container lives inside wire:ignore so it persists across morphs).
                      */
                     _bindRadioListener: function() {
-                        if (this._domBound) {
-                            return;
-                        }
                         const methodsEl = document.querySelector('.cko-flow-methods');
-                        if (!methodsEl) {
+                        if (!methodsEl || methodsEl.dataset.ckoRadioBound === '1') {
                             return;
                         }
                         const self = this;
@@ -356,7 +503,7 @@ use Magento\Framework\View\Element\Template;
                                 self._selectType(event.target.value);
                             }
                         });
-                        this._domBound = true;
+                        methodsEl.dataset.ckoRadioBound = '1';
                     },
 
                     /**
@@ -384,6 +531,11 @@ use Magento\Framework\View\Element\Template;
                      * @param {string} type  Selected sub-method type
                      */
                     _selectType: function(type) {
+                        <?php // Once placing, the order is already being created: only an unplaced attempt ends. ?>
+                        if (type !== this._currentMethod
+                            && (_attemptState === 'validating' || _attemptState === 'validated')) {
+                            endAttempt();
+                        }
                         const root = document.getElementById('cko-flow-payment');
                         if (root) {
                             const radios = root.querySelectorAll('input[name="cko-flow-method"]');
@@ -466,7 +618,27 @@ use Magento\Framework\View\Element\Template;
                                  * @return {Promise<object>}
                                  */
                                 handleSubmit: function(_c, submitData) {
-                                    return self._handleSubmit(submitData);
+                                    <?php // An APM pay button skips the Hyvä place-order evaluation and has no handleClick gate. ?>
+                                    if (type !== 'card'
+                                        && WALLET_TYPES.indexOf(type) === -1
+                                        && !window.ckoHyvaCheckout.termsGate().continue) {
+                                        return Promise.reject(new Error('Terms and conditions not accepted'));
+                                    }
+                                    <?php // Wallets and alternative methods reach this point with the attempt idle. ?>
+                                    if (_attemptState === 'submitting'
+                                        && self._boundSessionId !== self._paymentSessionId) {
+                                        endAttempt();
+                                        dispatchError();
+                                        return Promise.reject(
+                                            new Error('Flow session differs from the one bound to the order')
+                                        );
+                                    }
+                                    return self._handleSubmit(submitData).catch(function(e) {
+                                        if (_attemptState === 'submitting') {
+                                            endAttempt();
+                                        }
+                                        throw e;
+                                    });
                                 },
                                 /**
                                  * Shared Flow SDK completion callback for every sub-method component.
@@ -596,6 +768,7 @@ use Magento\Framework\View\Element\Template;
                      */
                     _handleSubmit: async function(submitData) {
                         if (!this._paymentSessionId || !submitData || !submitData.session_data) {
+                            dispatchError();
                             throw new Error('Missing session data for Flow submit');
                         }
 
@@ -607,7 +780,8 @@ use Magento\Framework\View\Element\Template;
 
                             const placeBody = new URLSearchParams({
                                 methodId: 'checkoutcom_flow',
-                                selectedMethod: this._currentMethod || 'card'
+                                selectedMethod: this._currentMethod || 'card',
+                                session_id: this._paymentSessionId
                             });
                             if (formKey) placeBody.append('form_key', formKey);
 
@@ -618,6 +792,9 @@ use Magento\Framework\View\Element\Template;
                                     'X-Requested-With': 'XMLHttpRequest'
                                 },
                                 body: placeBody.toString()
+                            }).catch((error) => {
+                                dispatchError();
+                                throw error;
                             });
                             const placeJson = await placeResp.json().catch(() => ({}));
                             if (!placeResp.ok || !placeJson.success) {
@@ -625,12 +802,13 @@ use Magento\Framework\View\Element\Template;
                                 throw placeJson || new Error('Place order failed');
                             }
                             this._reference = placeJson.reference || null;
-                            ckoHyvaCheckout.flowSession.setCurrentReference(this._reference);
                         }
 
                         if (!this._reference) {
                             throw new Error('Missing order reference for Flow submit');
                         }
+
+                        ckoHyvaCheckout.flowSession.setCurrentReference(this._reference);
 
                         const el = document.getElementById('cko-flow-payment');
                         const submitBase = (el && el.dataset.flowSubmitUrl) || '';
@@ -650,6 +828,9 @@ use Magento\Framework\View\Element\Template;
                                 session_data: submitData.session_data,
                                 reference: this._reference
                             })
+                        }).catch((error) => {
+                            dispatchError();
+                            throw error;
                         });
 
                         const json = await resp.json().catch(() => ({}));

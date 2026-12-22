@@ -40,6 +40,19 @@ $wallets = $viewModel->getEnabledStandaloneWallets();
             window.dispatchEvent(new CustomEvent('checkoutcom_flow:error', { detail: { message: message || '' } }));
         };
 
+        /**
+         * Enables or disables the native Hyvä place-order button via the shared ckoHyvaCheckout API.
+         *
+         * @param {boolean} enabled
+         */
+        const setPlaceOrderEnabled = (enabled) => {
+            if (window.ckoHyvaCheckout && typeof window.ckoHyvaCheckout.setPlaceOrderEnabled === 'function') {
+                window.ckoHyvaCheckout.setPlaceOrderEnabled(enabled);
+            }
+        };
+
+        let _activeWalletCode = null;
+
         const HIDDEN_METHODS = [];
 
         /**
@@ -55,7 +68,12 @@ $wallets = $viewModel->getEnabledStandaloneWallets();
             }
         };
 
-        document.addEventListener('magewire:loader:done', () => HIDDEN_METHODS.forEach(hideMethodOption));
+        document.addEventListener('magewire:loader:done', () => {
+            HIDDEN_METHODS.forEach(hideMethodOption);
+            if (_activeWalletCode) {
+                setPlaceOrderEnabled(false);
+            }
+        });
         document.addEventListener('DOMContentLoaded', () => HIDDEN_METHODS.forEach(hideMethodOption));
 
         /**
@@ -113,6 +131,8 @@ $wallets = $viewModel->getEnabledStandaloneWallets();
                          * @returns {Promise<void>}
                          */
                         initialize: async function() {
+                            _activeWalletCode = METHOD_ID;
+                            setPlaceOrderEnabled(false);
                             try {
                                 ckoHyvaCheckout.flowSession.configure({
                                     prepareUrl: this._data('prepareUrl'),
@@ -130,6 +150,7 @@ $wallets = $viewModel->getEnabledStandaloneWallets();
                                 await this._buildComponent(session.checkout, session.data);
                             } catch (e) {
                                 log('initialize failed', e);
+                                this._releasePlaceOrderHold();
                                 dispatchError();
                             }
                         },
@@ -149,11 +170,25 @@ $wallets = $viewModel->getEnabledStandaloneWallets();
                         placeOrder: async function() {},
 
                         /**
+                         * Re-enables the native place-order button and clears the active-wallet flag.
+                         * Called both on deselection (uninitialize) and on any initialize/_buildComponent
+                         * failure — otherwise the wallet stays selected with the place-order button
+                         * disabled and no working SDK pay button, leaving the shopper unable to check out.
+                         */
+                        _releasePlaceOrderHold: function() {
+                            if (_activeWalletCode === METHOD_ID) {
+                                _activeWalletCode = null;
+                                setPlaceOrderEnabled(true);
+                            }
+                        },
+
+                        /**
                          * Unsubscribes the shared-session reload callback, unmounts the wallet
                          * component and resets state when the method is deselected.
                          * @returns {Promise<void>}
                          */
                         uninitialize: async function() {
+                            this._releasePlaceOrderHold();
                             if (this._onReload) {
                                 ckoHyvaCheckout.flowSession.offReload(this._onReload);
                                 this._onReload = null;
@@ -228,6 +263,7 @@ $wallets = $viewModel->getEnabledStandaloneWallets();
                                 });
                             } catch (e) {
                                 log('create failed for ' + WALLET_TYPE, e);
+                                self._releasePlaceOrderHold();
                                 return;
                             }
 
@@ -241,12 +277,14 @@ $wallets = $viewModel->getEnabledStandaloneWallets();
                             }
                             if (!isAvailable) {
                                 log('wallet unavailable: ' + WALLET_TYPE);
+                                self._releasePlaceOrderHold();
                                 return;
                             }
 
                             const container = document.getElementById(METHOD_ID + '_wallet_container');
                             if (!container) {
                                 log('wallet container missing for ' + METHOD_ID);
+                                self._releasePlaceOrderHold();
                                 return;
                             }
                             container.innerHTML = '';
@@ -256,6 +294,7 @@ $wallets = $viewModel->getEnabledStandaloneWallets();
                                 this._mounted = component;
                             } catch (e) {
                                 log('mount failed for ' + WALLET_TYPE, e);
+                                self._releasePlaceOrderHold();
                             }
                         },
 
@@ -269,6 +308,7 @@ $wallets = $viewModel->getEnabledStandaloneWallets();
                          */
                         _handleSubmit: async function(submitData) {
                             if (!this._paymentSessionId || !submitData || !submitData.session_data) {
+                                dispatchError();
                                 throw new Error('Missing session data for Flow submit');
                             }
 
@@ -278,7 +318,8 @@ $wallets = $viewModel->getEnabledStandaloneWallets();
 
                             const placeBody = new URLSearchParams({
                                 methodId: 'checkoutcom_flow',
-                                selectedMethod: WALLET_TYPE
+                                selectedMethod: WALLET_TYPE,
+                                session_id: this._paymentSessionId
                             });
                             if (formKey) {
                                 placeBody.append('form_key', formKey);
@@ -291,6 +332,9 @@ $wallets = $viewModel->getEnabledStandaloneWallets();
                                     'X-Requested-With': 'XMLHttpRequest'
                                 },
                                 body: placeBody.toString()
+                            }).catch((error) => {
+                                dispatchError();
+                                throw error;
                             });
                             const placeJson = await placeResp.json().catch(() => ({}));
                             if (!placeResp.ok || !placeJson.success) {
@@ -316,6 +360,9 @@ $wallets = $viewModel->getEnabledStandaloneWallets();
                                     session_data: submitData.session_data,
                                     reference: this._reference
                                 })
+                            }).catch((error) => {
+                                dispatchError();
+                                throw error;
                             });
                             const json = await resp.json().catch(() => ({}));
                             if (!resp.ok || json.error) {

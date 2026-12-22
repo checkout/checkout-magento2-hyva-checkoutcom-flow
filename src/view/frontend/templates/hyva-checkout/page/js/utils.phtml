@@ -192,6 +192,10 @@ $debugConfig = $viewModels->require(DebugConfig::class);
      */
     window.ckoHyvaCheckout.flowSession = (function () {
         const SDK_SRC = 'https://checkout-web-components.checkout.com/index.js';
+        const GUEST_EMAIL_FIELD_ID = 'guest_details-email_address';
+        const GUEST_EMAIL_DEBOUNCE_MS = 1000;
+        // Hyvä "email" validator rule (Magento "validate-email"), stricter than the browser on the domain.
+        const GUEST_EMAIL_PATTERN = /^([a-z0-9,!\#\$%&'\*\+\/=\?\^_`\{\|\}~-]|[\u00A0-\uD7FF\uF900-\uFDCF\uFDF0-\uFFEF])+(\.([a-z0-9,!\#\$%&'\*\+\/=\?\^_`\{\|\}~-]|[\u00A0-\uD7FF\uF900-\uFDCF\uFDF0-\uFFEF])+)*@([a-z0-9-]|[\u00A0-\uD7FF\uF900-\uFDCF\uFDF0-\uFFEF])+(\.([a-z0-9-]|[\u00A0-\uD7FF\uF900-\uFDCF\uFDF0-\uFFEF])+)*\.(([a-z]|[\u00A0-\uD7FF\uF900-\uFDCF\uFDF0-\uFFEF]){2,})$/i;
         const log = window.ckoHyvaCheckout.createLogger('[cko-flow-session]');
 
         let _config = null;
@@ -200,6 +204,13 @@ $debugConfig = $viewModels->require(DebugConfig::class);
         let _checkout = null;
         let _currentReference = null;
         let _fingerprint = null;
+        let _reloadSuspended = false;
+        let _sessionGuestEmail = '';
+        let _guestEmailTimer = null;
+        let _loading = false;
+        let _recheckPromise = null;
+        let _placing = false;
+        let _redirecting = false;
         const _reloadSubscribers = [];
 
         /**
@@ -248,11 +259,29 @@ $debugConfig = $viewModels->require(DebugConfig::class);
         });
 
         /**
-         * Build the /flow/prepare URL with the Apple Pay native flag.
+         * Returns the valid guest e-mail typed in the checkout, or '' (the server then uses the quote e-mail).
          *
          * @return {string}
          */
-        const buildPrepareUrl = () => {
+        const getGuestEmail = () => {
+            const input = document.getElementById(GUEST_EMAIL_FIELD_ID);
+            if (!input) {
+                return '';
+            }
+            const value = String(input.value || '').trim();
+            if (value === '' || !input.validity.valid || !GUEST_EMAIL_PATTERN.test(value)) {
+                return '';
+            }
+            return value;
+        };
+
+        /**
+         * Build the /flow/prepare URL with the Apple Pay native flag and the guest e-mail, when known.
+         *
+         * @param {string} guestEmail Valid guest e-mail, or '' when none is known.
+         * @return {string}
+         */
+        const buildPrepareUrl = (guestEmail) => {
             const cfg = _config || {};
             const prepareUrl = cfg.prepareUrl || '';
             const merchantId = cfg.applePayMerchantId || '';
@@ -271,7 +300,11 @@ $debugConfig = $viewModels->require(DebugConfig::class);
                     /* non-Safari browsers throw here */
                 }
             }
-            return prepareUrl + sep + 'flow_apple_pay_is_native=' + isNative;
+            let url = prepareUrl + sep + 'flow_apple_pay_is_native=' + isNative;
+            if (guestEmail) {
+                url += '&flow_guest_email=' + encodeURIComponent(guestEmail);
+            }
+            return url;
         };
 
         /**
@@ -281,7 +314,7 @@ $debugConfig = $viewModels->require(DebugConfig::class);
          */
         const readQuoteStorage = () => {
             try {
-                return (window.hyvaCheckout && hyvaCheckout.storage && hyvaCheckout.storage.data)
+                return (typeof hyvaCheckout !== 'undefined' && hyvaCheckout.storage && hyvaCheckout.storage.data)
                     ? hyvaCheckout.storage.data
                     : null;
             } catch (e) {
@@ -308,7 +341,8 @@ $debugConfig = $viewModels->require(DebugConfig::class);
          * @return {Promise<{checkout: object, data: object}>}
          */
         const init = async () => {
-            const data = await fetch(buildPrepareUrl(), { method: 'GET' }).then((response) => {
+            const guestEmail = getGuestEmail();
+            const data = await fetch(buildPrepareUrl(guestEmail), { method: 'GET' }).then((response) => {
                 if (!response.ok) {
                     throw new Error('Flow prepare request failed (HTTP ' + response.status + ')');
                 }
@@ -332,21 +366,24 @@ $debugConfig = $viewModels->require(DebugConfig::class);
                 appearance: appearance,
                 /**
                  * Shared component error handler: surfaces the error banner and redirects
-                 * to failfloworder when the SDK provides a payment session id.
+                 * to failfloworder when the SDK provides a payment session id and an order
+                 * was placed. Without an order (submit refused before the placement, such as
+                 * unaccepted terms), failfloworder has nothing to handle: the shopper stays
+                 * on the payment step.
                  *
                  * @param {object} component
                  * @param {object} error
                  */
                 onError: function (component, error) {
                     log('component error', error);
-                    window.dispatchEvent(new CustomEvent('checkoutcom_flow:error', { detail: { message: '' } }));
                     const paymentId = error && error.details && error.details.paymentSessionId;
                     const base = (_config && _config.failOrderUrl) || '';
-                    if (paymentId && base) {
-                        const ref = _currentReference || '';
+                    _redirecting = Boolean(paymentId && base && _currentReference);
+                    window.dispatchEvent(new CustomEvent('checkoutcom_flow:error', { detail: { message: '' } }));
+                    if (_redirecting) {
                         const url = base + (base.indexOf('?') >= 0 ? '&' : '?') +
                             'cko-session-id=' + encodeURIComponent(paymentId) +
-                            (ref ? '&reference=' + encodeURIComponent(ref) : '');
+                            '&reference=' + encodeURIComponent(_currentReference);
                         window.location.assign(url);
                     }
                 }
@@ -354,6 +391,7 @@ $debugConfig = $viewModels->require(DebugConfig::class);
 
             _data = data;
             _checkout = checkout;
+            _sessionGuestEmail = guestEmail;
             _fingerprint = computeFingerprint();
             return { checkout: checkout, data: data };
         };
@@ -365,7 +403,22 @@ $debugConfig = $viewModels->require(DebugConfig::class);
              */
             load: function () {
                 if (!_promise) {
-                    _promise = init();
+                    const loadPromise = init();
+                    _promise = loadPromise;
+                    _loading = true;
+                    const settle = () => {
+                        if (_promise === loadPromise) {
+                            _loading = false;
+                        }
+                    };
+                    const settleFailure = () => {
+                        settle();
+                        // Lets the next load() prepare a new session instead of returning this rejection
+                        if (_promise === loadPromise) {
+                            _promise = null;
+                        }
+                    };
+                    loadPromise.then(settle, settleFailure);
                 }
                 return _promise;
             },
@@ -375,8 +428,16 @@ $debugConfig = $viewModels->require(DebugConfig::class);
             getSessionId: function () {
                 return (_data && _data.paymentSession) ? _data.paymentSession.id : null;
             },
+            /**
+             * Called by every payment path right before submitting the payment, so it also starts the placement guard.
+             *
+             * @param {string|null} reference
+             */
             setCurrentReference: function (reference) {
                 _currentReference = reference || null;
+                if (_currentReference) {
+                    _placing = true;
+                }
             },
             /**
              * Subscribes a callback invoked after each session reload (idempotent per function reference).
@@ -417,24 +478,164 @@ $debugConfig = $viewModels->require(DebugConfig::class);
                     }
                 });
                 return result;
+            },
+            /**
+             * Suspends the automatic session reload, so the session bound to a card order cannot change.
+             */
+            suspendReload: function () {
+                _reloadSuspended = true;
+            },
+            /**
+             * Resumes the automatic session reload, catching up on a quote change made while suspended.
+             */
+            resumeReload: function () {
+                if (!_reloadSuspended) {
+                    return;
+                }
+                _reloadSuspended = false;
+                if (!reloadIfQuoteChanged()) {
+                    reloadIfGuestEmailChanged();
+                }
             }
         };
 
-        // Rebuild the shared session when the quote context changes (country / totals / shipping).
-        document.addEventListener('magewire:loader:done', () => {
-            if (!_checkout) {
+        /**
+         * Starts a session reload without leaving an unhandled rejection.
+         */
+        const reloadSafely = () => {
+            api.reload().catch((e) => {
+                log('session reload failed', e);
+            });
+        };
+
+        /**
+         * Rechecks the guest e-mail once the in-flight load settles (at most once per load).
+         */
+        const deferGuestEmailRecheck = () => {
+            const pending = _promise;
+            if (_recheckPromise === pending) {
                 return;
+            }
+            _recheckPromise = pending;
+            pending.then(reloadIfGuestEmailChanged, () => {});
+        };
+
+        /**
+         * Rebuilds the shared session when the quote fingerprint changed (deferred to endPlacement() while placing).
+         *
+         * @return {boolean} Whether a reload was started.
+         */
+        const reloadIfQuoteChanged = () => {
+            if (!_checkout || _placing || _reloadSuspended) {
+                return false;
             }
             const sig = computeFingerprint();
             if (_fingerprint === null) {
                 _fingerprint = sig;
-                return;
+                return false;
             }
             if (sig === _fingerprint) {
-                return;
+                return false;
             }
             _fingerprint = sig;
-            void api.reload();
+            reloadSafely();
+            return true;
+        };
+
+        /**
+         * Rebuilds the shared session when the guest e-mail differs from the one it was created with.
+         *
+         * @return {boolean} Whether a reload was started.
+         */
+        const reloadIfGuestEmailChanged = () => {
+            if (!_promise || _reloadSuspended) {
+                return false;
+            }
+            if (_placing) {
+                return false;
+            }
+            if (_loading) {
+                deferGuestEmailRecheck();
+                return false;
+            }
+            if (!_checkout) {
+                // Same as the core Luma loader.
+                return false;
+            }
+            const email = getGuestEmail();
+            if (email === '' || email === _sessionGuestEmail) {
+                return false;
+            }
+            reloadSafely();
+            return true;
+        };
+
+        /**
+         * Ends the placement guard after a failed placement and applies the changes made meanwhile.
+         */
+        const endPlacement = () => {
+            if (!_placing || _redirecting) {
+                return;
+            }
+            _placing = false;
+            if (!reloadIfQuoteChanged()) {
+                reloadIfGuestEmailChanged();
+            }
+        };
+
+        /**
+         * Same test as the Hyvä navigation directive.
+         *
+         * @param {*} result
+         * @return {boolean}
+         */
+        const isPlaced = (result) => result === true
+            || (typeof result === 'object' && result !== null && result.result === true);
+
+        /**
+         * Hyvä has no event when a placement starts, so hyvaCheckout.order.place() is wrapped to start the guard.
+         */
+        const watchOrderPlacement = () => {
+            if (typeof hyvaCheckout === 'undefined' || !hyvaCheckout || !hyvaCheckout.order
+                || typeof hyvaCheckout.order.place !== 'function') {
+                log('hyvaCheckout.order.place() not found, the placement guard relies on the payment flows only');
+                return;
+            }
+            const place = hyvaCheckout.order.place;
+            hyvaCheckout.order.place = async function (...args) {
+                _placing = true;
+                let result;
+                try {
+                    result = await place.apply(this, args);
+                } catch (e) {
+                    endPlacement();
+                    throw e;
+                }
+                if (!isPlaced(result)) {
+                    endPlacement();
+                }
+                return result;
+            };
+        };
+        hyvaCheckout.api.priority(watchOrderPlacement);
+
+        // order.place() can report success even when the server refused the order.
+        ['order:place:error', 'checkoutcom_flow:error'].forEach((eventName) => {
+            window.addEventListener(eventName, endPlacement);
+        });
+
+        document.addEventListener('magewire:loader:done', () => {
+            if (!reloadIfQuoteChanged()) {
+                reloadIfGuestEmailChanged();
+            }
+        });
+        // Delegated: Magewire re-renders the form and would drop a listener bound to the field.
+        document.addEventListener('input', (event) => {
+            if (!event.target || event.target.id !== GUEST_EMAIL_FIELD_ID) {
+                return;
+            }
+            clearTimeout(_guestEmailTimer);
+            _guestEmailTimer = setTimeout(reloadIfGuestEmailChanged, GUEST_EMAIL_DEBOUNCE_MS);
         });
 
         return api;

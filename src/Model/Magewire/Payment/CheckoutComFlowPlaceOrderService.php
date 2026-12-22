@@ -4,15 +4,19 @@ declare(strict_types=1);
 
 namespace CheckoutCom\Magento2HyvaCheckout\Model\Magewire\Payment;
 
+use CheckoutCom\Magento2HyvaCheckout\Model\Flow\CardOrderPlacer;
+use CheckoutCom\Magento2HyvaCheckout\Model\Flow\FlowSessionBinder;
 use Exception;
 use Hyva\Checkout\Model\Magewire\Component\Evaluation\Executable;
 use Hyva\Checkout\Model\Magewire\Component\EvaluationResultFactory;
 use Hyva\Checkout\Model\Magewire\Component\EvaluationResultInterface;
+use Hyva\Checkout\Model\Magewire\Payment\AbstractOrderData;
 use Hyva\Checkout\Model\Magewire\Payment\AbstractPlaceOrderService;
+use Magento\Framework\Exception\LocalizedException;
+use Magento\Quote\Api\CartManagementInterface;
 use Magento\Quote\Model\Quote;
 use Magento\Sales\Api\OrderRepositoryInterface;
-use Magento\Quote\Api\CartManagementInterface;
-use Hyva\Checkout\Model\Magewire\Payment\AbstractOrderData;
+use Psr\Log\LoggerInterface;
 
 /**
  * Checkout.com Magento 2 Magento2 Payment.
@@ -33,9 +37,21 @@ class CheckoutComFlowPlaceOrderService extends AbstractPlaceOrderService
     public function __construct(
         CartManagementInterface $cartManagement,
         private readonly OrderRepositoryInterface $orderRepository,
+        private readonly CardOrderPlacer $cardOrderPlacer,
+        private readonly LoggerInterface $logger,
         ?AbstractOrderData $orderData = null
     ) {
         parent::__construct($cartManagement, $orderData);
+    }
+
+    /**
+     * Create the order through the card order placer; Hyva Checkout shows a refusal to the shopper.
+     *
+     * @throws LocalizedException
+     */
+    public function placeOrder(Quote $quote): int
+    {
+        return (int)$this->cardOrderPlacer->place($quote)->getEntityId();
     }
 
     /**
@@ -71,8 +87,15 @@ class CheckoutComFlowPlaceOrderService extends AbstractPlaceOrderService
         try {
             $order = $this->orderRepository->get($orderId);
             $params['reference'] = (string)$order->getIncrementId();
-        } catch (Exception) {
-            $params['reference'] = null;
+            $sessionId = $order->getPayment()?->getAdditionalInformation(FlowSessionBinder::SESSION_ID_KEY);
+            $params['sessionId'] = is_string($sessionId) && $sessionId !== '' ? $sessionId : null;
+        } catch (Exception $exception) {
+            $this->logger->error(
+                'Checkout.com Flow could not read the order before the payment',
+                ['order_id' => $orderId, 'exception' => $exception]
+            );
+            $params['reference'] = $params['reference'] ?? null;
+            $params['sessionId'] = $params['sessionId'] ?? null;
         }
 
         return $params;
