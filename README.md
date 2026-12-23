@@ -4,7 +4,7 @@
 
 Official compatibility module of the [Magento 2 Checkout.com module](https://github.com/checkout/checkout-magento2-plugin) for Hyvä Checkout.
 
-> This package is required to use Checkout.com **inside Hyvä Checkout** (the checkout flow). To also use Checkout.com with the **Hyvä Theme outside of the checkout** (express buttons, PayPal review, account cards), install the complementary [`checkoutcom/module-magento-hyva`](https://github.com/checkout/module-magento-hyva) module **in addition**.
+> This package is required to use Checkout.com **inside Hyvä Checkout** (the checkout flow). To also use Checkout.com with the **Hyvä Theme outside of the checkout** (express buttons, PayPal review, account cards), install the complementary [`checkoutcom/module-magento-hyva`](https://github.com/checkout/checkout-magento2-hyva-flow) module **in addition**.
 
 ## About Checkout.com
 
@@ -24,10 +24,11 @@ In order to work, this module requires:
 
 | Dependency                              | Constraint               |
 |-----------------------------------------|--------------------------|
-| PHP                                     | 8.1 / 8.2 / 8.3 / 8.4    |
+| PHP                                     | 8.1 / 8.2 / 8.3 / 8.4 / 8.5 |
 | `magento/framework`                     | `>=103.0.5`              |
 | `hyva-themes/magento2-hyva-checkout`    | `^1.3.6 <1.4.0`          |
-| `checkoutcom/magento2`                  | `*`                      |
+| `hyva-themes/magento2-compat-module-fallback` | `^1.1`             |
+| `checkoutcom/magento2`                  | `>=7.6.4 <7.6.5`         |
 
 Please refer to https://docs.hyva.io for more instructions about Hyvä Checkout prerequisites.
 
@@ -78,6 +79,25 @@ This module does not add new configuration options. All Checkout.com settings re
 
 In order to effectively process payments through the Checkout.com Payment Gateway, you will need to open an account.
 Contact your [Checkout.com](https://www.checkout.com) account manager or send an email to support@checkout.com for more information.
+
+## Running the unit tests
+
+The module cannot install its dependencies on its own: Hyvä Checkout comes from a private repository. The unit
+tests therefore run with a PHPUnit 10.5 binary and the Composer autoloader of a Magento project that has Hyvä
+Checkout installed. From the root of this repository:
+
+```bash
+MAGENTO_AUTOLOAD=/path/to/magento/vendor/autoload.php \
+CKO_CORE_SRC=/path/to/checkoutcom/magento2 \
+php /path/to/phpunit -c phpunit.xml.dist
+```
+
+- `MAGENTO_AUTOLOAD`: Composer autoloader of the Magento project. It is only used when this module has no
+  `vendor/autoload.php`.
+- `CKO_CORE_SRC`: optional, source folder of the Checkout.com base module to test against, when the version installed
+  in the Magento project does not provide the base module services this module uses.
+
+The tested code is always the `src/` folder of this repository.
 
 ## Support
 

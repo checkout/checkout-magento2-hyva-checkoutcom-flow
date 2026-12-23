@@ -8,6 +8,7 @@ use CheckoutCom\Magento2\Gateway\Config\Config;
 use CheckoutCom\Magento2\Helper\Utilities;
 use CheckoutCom\Magento2\Model\Methods\VaultMethod;
 use CheckoutCom\Magento2\Model\Service\ApiHandlerService;
+use CheckoutCom\Magento2\Model\Service\ApiPaymentMethodGuard;
 use CheckoutCom\Magento2\Model\Service\MethodHandlerService;
 use CheckoutCom\Magento2\Model\Service\OrderHandlerService;
 use CheckoutCom\Magento2\Model\Service\OrderStatusHandlerService;
@@ -57,6 +58,7 @@ class CheckoutComVaultPlaceOrderService extends AbstractPlaceOrderService
         private readonly Config $config,
         private readonly CheckoutSession $checkoutSession,
         private readonly LoggerInterface $logger,
+        private readonly ApiPaymentMethodGuard $paymentMethodGuard,
         ?AbstractOrderData $orderData = null
     ) {
         parent::__construct($cartManagement, $orderData);
@@ -72,6 +74,10 @@ class CheckoutComVaultPlaceOrderService extends AbstractPlaceOrderService
         $publicHash = (string)$quote->getPayment()->getAdditionalInformation('public_hash');
         if ($publicHash === '') {
             throw new LocalizedException(__('No saved card selected for the vault payment.'));
+        }
+
+        if (!$this->paymentMethodGuard->isAllowed(VaultMethod::CODE, $quote)) {
+            throw new LocalizedException(__('The payment method is not available.'));
         }
 
         $order = $this->orderHandler->setMethodId(VaultMethod::CODE)->handleOrder($quote);
@@ -159,7 +165,7 @@ class CheckoutComVaultPlaceOrderService extends AbstractPlaceOrderService
                     return $redirectUrl;
                 }
             } catch (NoSuchEntityException) {
-                // fall through to parent (standard success page)
+                return parent::getRedirectUrl($quote, $orderId);
             }
         }
 

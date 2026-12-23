@@ -21,7 +21,7 @@
                 <group id="module">
                     <group id="global_settings">
                         <field id="sdk" type="select" translate="comment" showInDefault="1" showInWebsite="1" showInStore="0">
-                            <comment><![CDATA[The Hyvä plugin is not compatible with Frames SDK, please move to the <a href="https://www.checkout.com/docs/payments/accept-payments/accept-a-payment-on-your-website" target="_blank">Flow</a> SDK.<br/>Move to the new “<a href="https://www.checkout.com/docs/payments/accept-payments/accept-a-payment-on-your-website" target="_blank">Flow”</a> SDK to manage your payment methods with a single integration]]></comment>
+                            <comment><![CDATA[The Hyvä plugin is not compatible with Frames SDK, please move to the <a href="https://www.checkout.com/docs/payments/accept-payments/accept-a-payment-on-your-website" target="_blank">Flow</a> SDK.<br/>Move to the new “<a href="https://www.checkout.com/docs/payments/accept-payments/accept-a-payment-on-your-website" target="_blank">Flow</a>” SDK to manage your payment methods with a single integration]]></comment>
                         </field>
                     </group>
                 </group>

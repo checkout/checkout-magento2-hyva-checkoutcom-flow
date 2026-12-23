@@ -2,17 +2,24 @@
 
 All notable changes to `checkoutcom/module-magento-hyva-checkout` are documented in this file.
 
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [1.3.0] - 2026-12-23
+
+Version 1.2.0 was not published: its changes are part of this release.
+
+- Compatibility with `checkoutcom/magento2` 7.6.4 and PHP 8.5.
+- Saved card orders check that the payment method is available, like the core checkout.
+- Alternative payment methods paid from their Flow button (BLIK, P24...) require the terms and conditions, like cards and wallets.
+- Card orders are placed through the core order handler and are bound to their Flow session.
+- Wallet and alternative payment orders are bound to their Flow session.
+- The guest email is sent to the Flow session, which is refreshed when the email changes.
+- The checkout no longer needs `checkoutcom/module-magento-hyva` to be installed. The browser console logs follow the Checkout.com debug and console logging settings, instead of the Magento developer mode.
+
 ## [1.1.0] - 2026-09-28
 
-### Added
-- Terms & conditions check for Flow wallets. Apple Pay, Google Pay and PayPal no longer open their payment sheet until the shopper has ticked every terms & conditions checkbox that requires manual acceptance. This applies to the standalone wallet payment methods and to the wallets shown inside the grouped Checkout.com Flow method.
-- When terms are missing, the standard Hyvä Checkout error is shown: the unaccepted agreements are highlighted and "Please accept all terms & conditions" appears.
-- Hyvä compat module mapping of `CheckoutCom_Magento2` to `CheckoutCom_Magento2HyvaCheckout`.
+- Compatibility with Hyvä 1.5.2 and checkout agreements validation on Apple Pay and Google Pay payments.
 
-### Unchanged
-- Card payments still submit through the Hyvä place-order button, which already checks the terms.
-- Stores with terms & conditions disabled, or configured with the "message" or "page" display types, are not affected.
+## [1.0.0] - 2026-07-24
 
-## [1.0.0]
-
-- Initial release of the Checkout.com Flow integration for Hyvä Checkout.
+- Initial release: Flow integration for Hyvä Checkout, compatible with `checkoutcom/magento2` 7.4.0.

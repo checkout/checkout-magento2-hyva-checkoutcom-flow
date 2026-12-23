@@ -36,44 +36,35 @@
             </argument>
         </arguments>
     </type>
-    <type name="CheckoutCom\Magento2\Model\Methods\CardPaymentMethod">
-        <plugin name="checkoutcom_hyva_checkout_hide_frames_card_payment"
-                type="CheckoutCom\Magento2HyvaCheckout\Plugin\Payment\CardPaymentMethodPlugin"/>
-    </type>
     <type name="CheckoutCom\Magento2\Model\Methods\FlowMethod">
-        <plugin name="checkoutcom_hyva_checkout_hide_flow_when_frames_enabled"
+        <plugin name="checkoutcom_hyva_checkout_hide_flow_when_frames"
                 type="CheckoutCom\Magento2HyvaCheckout\Plugin\Payment\FlowMethodPlugin"/>
     </type>
+    <type name="CheckoutCom\Magento2\Model\Methods\CardPaymentMethod">
+        <plugin name="checkoutcom_hyva_checkout_hide_card_in_hyva"
+                type="CheckoutCom\Magento2HyvaCheckout\Plugin\Payment\HideNativeMethodInHyvaCheckoutPlugin"/>
+    </type>
     <type name="CheckoutCom\Magento2\Model\Methods\KlarnaMethod">
-        <plugin name="checkoutcom_hyva_checkout_hide_klarna_when_flow"
-                type="CheckoutCom\Magento2HyvaCheckout\Plugin\Payment\HideNativeMethodWhenFlowPlugin"/>
+        <plugin name="checkoutcom_hyva_checkout_hide_klarna_in_hyva"
+                type="CheckoutCom\Magento2HyvaCheckout\Plugin\Payment\HideNativeMethodInHyvaCheckoutPlugin"/>
     </type>
     <type name="CheckoutCom\Magento2\Model\Methods\AlternativePaymentMethod">
-        <plugin name="checkoutcom_hyva_checkout_hide_apm_when_flow"
-                type="CheckoutCom\Magento2HyvaCheckout\Plugin\Payment\HideNativeMethodWhenFlowPlugin"/>
+        <plugin name="checkoutcom_hyva_checkout_hide_apm_in_hyva"
+                type="CheckoutCom\Magento2HyvaCheckout\Plugin\Payment\HideNativeMethodInHyvaCheckoutPlugin"/>
     </type>
     <type name="CheckoutCom\Magento2\Model\Methods\GooglePayMethod">
-        <plugin name="checkoutcom_hyva_checkout_hide_googlepay_when_flow"
-                type="CheckoutCom\Magento2HyvaCheckout\Plugin\Payment\HideNativeMethodWhenFlowPlugin"/>
+        <plugin name="checkoutcom_hyva_checkout_hide_googlepay_in_hyva"
+                type="CheckoutCom\Magento2HyvaCheckout\Plugin\Payment\HideNativeMethodInHyvaCheckoutPlugin"/>
     </type>
     <type name="CheckoutCom\Magento2\Model\Methods\ApplePayMethod">
-        <plugin name="checkoutcom_hyva_checkout_hide_applepay_when_flow"
-                type="CheckoutCom\Magento2HyvaCheckout\Plugin\Payment\HideNativeMethodWhenFlowPlugin"/>
+        <plugin name="checkoutcom_hyva_checkout_hide_applepay_in_hyva"
+                type="CheckoutCom\Magento2HyvaCheckout\Plugin\Payment\HideNativeMethodInHyvaCheckoutPlugin"/>
     </type>
     <type name="CheckoutCom\Magento2\Model\Methods\PaypalMethod">
-        <plugin name="checkoutcom_hyva_checkout_hide_paypal_when_flow"
-                type="CheckoutCom\Magento2HyvaCheckout\Plugin\Payment\HideNativeMethodWhenFlowPlugin"/>
+        <plugin name="checkoutcom_hyva_checkout_hide_paypal_in_hyva"
+                type="CheckoutCom\Magento2HyvaCheckout\Plugin\Payment\HideNativeMethodInHyvaCheckoutPlugin"/>
     </type>
     <type name="CheckoutCom\Magento2HyvaCheckout\Model\Magewire\Payment\CheckoutComVaultPlaceOrderService">
-        <arguments>
-            <argument name="checkoutSession" xsi:type="object">Magento\Checkout\Model\Session\Proxy</argument>
-        </arguments>
-    </type>
-    <type name="CheckoutCom\Magento2\Model\Request\PaymentMethodAvailability\EnabledDisabledElement">
-        <plugin name="checkoutcom_hyva_checkout_ensure_payment_session_reference"
-                type="CheckoutCom\Magento2HyvaCheckout\Plugin\Payment\EnsurePaymentSessionReference"/>
-    </type>
-    <type name="CheckoutCom\Magento2HyvaCheckout\Plugin\Payment\EnsurePaymentSessionReference">
         <arguments>
             <argument name="checkoutSession" xsi:type="object">Magento\Checkout\Model\Session\Proxy</argument>
         </arguments>
@@ -81,6 +72,10 @@
     <type name="CheckoutCom\Magento2\Model\Request\PostPaymentSessions">
         <plugin name="checkoutcom_hyva_checkout_normalize_session_items"
                 type="CheckoutCom\Magento2HyvaCheckout\Plugin\Payment\NormalizePaymentSessionItems"/>
+    </type>
+    <type name="CheckoutCom\Magento2\Model\Resolver\CustomerResolver">
+        <plugin name="checkoutcom_hyva_checkout_prefer_guest_email"
+                type="CheckoutCom\Magento2HyvaCheckout\Plugin\Payment\PreferGuestEmailForFlowSession"/>
     </type>
     <type name="Hyva\CompatModuleFallback\Model\CompatModuleRegistry">
         <arguments>
