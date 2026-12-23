@@ -14,6 +14,7 @@ Version 1.2.0 was not published: its changes are part of this release.
 - Card orders are placed through the core order handler and are bound to their Flow session.
 - Wallet and alternative payment orders are bound to their Flow session.
 - The guest email is sent to the Flow session, which is refreshed when the email changes.
+- The checkout no longer needs `checkoutcom/module-magento-hyva` to be installed. The browser console logs follow the Checkout.com debug and console logging settings, instead of the Magento developer mode.
 
 ## [1.1.0] - 2026-09-28
 

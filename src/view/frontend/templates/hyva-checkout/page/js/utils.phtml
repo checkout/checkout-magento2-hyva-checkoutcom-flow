@@ -14,7 +14,7 @@
 
 declare(strict_types=1);
 
-use CheckoutCom\Magento2Hyva\ViewModel\DebugConfig;
+use CheckoutCom\Magento2HyvaCheckout\ViewModel\FlowConfig;
 use Hyva\Theme\Model\ViewModelRegistry;
 use Hyva\Theme\ViewModel\HyvaCsp;
 use Magento\Framework\Escaper;
@@ -23,13 +23,13 @@ use Magento\Framework\Escaper;
 /** @var HyvaCsp $hyvaCsp */
 /** @var ViewModelRegistry $viewModels */
 
-$debugConfig = $viewModels->require(DebugConfig::class);
+$flowConfig = $viewModels->require(FlowConfig::class);
 ?>
 <script>
 (function () {
     'use strict';
     window.ckoHyvaCheckout = window.ckoHyvaCheckout || {};
-    window.ckoHyvaCheckout.debug = <?= /* @noEscape */ $debugConfig->isDebugEnabled() ? 'true' : 'false' ?>;
+    window.ckoHyvaCheckout.debug = <?= /* @noEscape */ $flowConfig->isDebugEnabled() ? 'true' : 'false' ?>;
 
     /**
      * Build a prefixed logger that only writes to the console when debug mode is on.
